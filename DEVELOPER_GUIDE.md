@@ -275,6 +275,12 @@ byte[5] / `0x626` byte[2]).
   On the event: push `slot[1]` into `rhist`, reset it, stamp `cur_epoch` + odometer
   (host-time back-correction as before). Detection is gated on `persist_loaded`.
   Manual fallback: the `K` command ("Tankoltam" button) commits a refuel by hand.
+  Filling with the **ignition on** (fw 3.58): the gauge then rises as slowly as the pump fills, and a
+  baseline following upwards would rise with it, so the fill would never be noticed. The baseline
+  therefore does not move up while standing, nor for `REFUEL_FREEZE_MS` after a stop or boot; the
+  plateau must last `REFUEL_STABLE_STAND_MS` while standing, so a pause of the pump does not close
+  the fill. A jump on the road (long bend) takes the baseline along instead of counting as fuel.
+  Fills smaller than `REFUEL_DELTA` still need the manual command.
 * **fuelL** (calibrated tank litres, v3.20) — see the tank-calibration note in §6.
 
 ### Serial command protocol (app/PC → ESP)
@@ -499,12 +505,33 @@ gauge stays pinned at 100 %), `FUEL_MEAS = 33.8` L (the span the gauge actually 
 0 %). Fit: common-slope regression of k(spd)-model fuel burned vs `fuelIn`% across two
 full pump-measured tanks (tools/fwsim replay); the gauge- and consumption-based remaining
 litres then agree to ~1 L over the whole measured span. On a fresh tank the firmware
-**assumes full and counts down** (`fuel_since_refuel`) until the gauge stably leaves
-100 % (`tank_known` — anchor calibration, `FUEL_LEAVE_MS` streak); thereafter
-`fuelL = anchor − consumed`. The anchor is persisted WITH a calibration-version key
+**assumes full and counts down** (`fuel_since_refuel`) until the anchor is learned
+(`tank_known`); thereafter `fuelL = anchor − consumed`.
+
+The anchor is learned by `fuel_calibrate()` (fw 3.58) **only while the car is calm and near
+level**. The fuel surface follows the apparent vertical, which is what the raw accelerometers
+(`gFwd`/`gLat`, minus the level zero) read, so one signal covers slopes, bends, braking and
+camber: the averaged apparent tilt must stay under `FUEL_TILT_DEG`, and a single push above
+`FUEL_SHAKE` restarts the rest period. `FUEL_CAL_S` seconds of such readings are averaged; from
+`FUEL_CAL_MIN_S` the mean so far is already shown. A long bend can make the gauge jump towards
+100 % within seconds and creep back over many minutes, long after the car is calm again, so an
+upward jump (`FUEL_SNAP`) blocks the learning for `FUEL_SNAP_S`. The half-done mean and the rest
+of the block survive key-off (NVS `fcs`/`fcl`/`fhld`). Before anything is learned, a gauge far
+below "full minus burned" is taken as a partial fill and shown directly. fwsim prints an
+`anchor` event when the learning completes. The anchor is persisted WITH a calibration-version key
 (`gver` = `GAUGE_CAL_VER`): after an OTA that changes HEAD/MEAS, a stale anchor is
 discarded (it would bias `fuelL` by ~1–2 L) and re-calibrated from the live gauge.
 The app shows `fuelL` (L) under the % on the tank gauge.
+
+### Finding the phone hotspot (`WifiNudge`, app)
+Android scans for known networks less and less often while disconnected, so a hotspot that appears a
+little late is noticed late. From service start, screen-on or Wi-Fi loss until Wi-Fi is up, the app
+requests extra scans (every 8 s for 3 min, then every 30 s, giving up after 30 min; none while an
+association is under way). The system evaluates each finished scan and joins a saved network itself.
+The scan limit is lifted with the global setting `wifi_scan_throttle_enabled=0` (Android 10; needs
+`WRITE_SECURE_SETTINGS`). Each search leaves one line in logcat (`PCwifi`) and in `files/wifi.log`
+next to the `logs` folder: how long it took and when the network first became visible, which tells a
+late hotspot from a slow join.
 
 ### Deliberately NOT done (safety / not feasible)
 * SRS airbag DTCs — separate diag protocol, Techstream territory.

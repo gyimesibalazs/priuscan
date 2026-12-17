@@ -12,8 +12,8 @@ android {
         applicationId = "hu.codingo.priuscan"
         minSdk = 26          // fejegysegek: Android 9-12, boven belefer
         targetSdk = 35
-        versionCode = 21     // bump on every GitHub release; the in-app updater compares this
-        versionName = "2.91"
+        versionCode = 22     // bump on every GitHub release; the in-app updater compares this
+        versionName = "2.92"
     }
 
     buildTypes {

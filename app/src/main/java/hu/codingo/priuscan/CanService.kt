@@ -102,7 +102,7 @@ class CanService : Service() {
         fun mergeLastRefuel() = sendCommand("M")   // merge the last refuel-history entry into the tank
 
         // ---- Firmware over-the-USB flashing ----
-        const val BUNDLED_FW = 357                        // bundled firmware version (3.57)
+        const val BUNDLED_FW = 358                        // bundled firmware version (3.57)
         const val TRACK_MID = 45                          // com.qf.backcar: 91 track images, 45 = straight
         const val STEER_LOCK_DEG = 517.0                  // steering-wheel angle at full lock (345 counts x 1.5 deg)
         /** Format an encoded version (>=100 -> major.minor, else plain). */
@@ -154,6 +154,7 @@ class CanService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private var wifiNudge: WifiNudge? = null
     private lateinit var overlays: OverlayManager
     private lateinit var notifMgr: NotificationManager
     private lateinit var prefs: Prefs
@@ -340,6 +341,7 @@ class CanService : Service() {
         startIoLoop()
         startTpmsLoop()
         startGps()
+        wifiNudge = WifiNudge(this).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -369,6 +371,7 @@ class CanService : Service() {
         sendCommand("S")   // service tearing down (app stop / task removed) -> flush NVS while still connected
         try { Thread.sleep(600) } catch (_: Exception) {}   // give the IO loop one read+drain cycle (<=500 ms)
         running = false
+        wifiNudge?.stop()
         try { unregisterReceiver(shutdownReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(probeReceiver) } catch (_: Exception) {}
         if (BuildConfig.DEBUG) try { unregisterReceiver(replayReceiver) } catch (_: Exception) {}
