@@ -100,6 +100,9 @@ inline void prius_persist_save(uint32_t epoch) {
   { uint32_t ab; std::memcpy(&ab, &prius::fuel_anchor, 4);   // virtual-gauge anchor + calibrated flag
     nvs_set_u32(h, "fanc", ab);                             // (consumption itself lives in the tank slot[1])
     nvs_set_u32(h, "tkn", prius::tank_known ? 1u : 0u);
+    nvs_set_i32(h, "fcs", (int32_t)prius::fuel_cal_s);      // half-done anchor learning: calm seconds,
+    nvs_set_i32(h, "fcl", (int32_t)lroundf(prius::fuel_cal_l * 1000.0f));   // mean anchor (ml) and the
+    nvs_set_i32(h, "fhld", (int32_t)prius::fuel_hold_s);    // rest of the block after a gauge jump
     nvs_set_u32(h, "gver", prius::GAUGE_CAL_VER); }         // which HEAD/MEAS the anchor was computed with
   nvs_set_u32(h, "csta", prius::city_state);                // geofence state -> resume on next boot
   nvs_set_i32(h, "tzp", (int32_t)lroundf(prius::tilt_zero_p * 100.0f));   // level zero, centi-degrees
@@ -190,6 +193,13 @@ inline void prius_persist_load() {
       uint32_t ab, tk;
       if (nvs_get_u32(h, "fanc", &ab) == ESP_OK) std::memcpy(&prius::fuel_anchor, &ab, 4);
       if (nvs_get_u32(h, "tkn",  &tk) == ESP_OK) prius::tank_known = (tk != 0);
+      int32_t cs_, cl_, ho_;
+      if (nvs_get_i32(h, "fcs", &cs_) == ESP_OK && nvs_get_i32(h, "fcl", &cl_) == ESP_OK
+          && cs_ > 0 && cs_ <= (int32_t)prius::FUEL_CAL_S && cl_ > 0 && cl_ < 60000) {
+        prius::fuel_cal_s = (float)cs_; prius::fuel_cal_l = cl_ * 0.001f;
+      }
+      if (nvs_get_i32(h, "fhld", &ho_) == ESP_OK && ho_ > 0 && ho_ <= (int32_t)prius::FUEL_SNAP_S)
+        prius::fuel_hold_s = (float)ho_;
     }
     uint32_t cs; if (nvs_get_u32(h, "csta", &cs) == ESP_OK && cs <= 2) prius::city_state = (uint8_t)cs;
     int32_t tz;

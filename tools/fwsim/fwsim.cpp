@@ -85,6 +85,7 @@ int main() {
         prev_run = run;
         if (reboot) {
             derive_init = false; derive_boot_ms = 0; trap_sp = NAN; trap_fl = NAN;
+            fuel_cal_ms = 0; fuel_fin_avg = NAN; fuel_stand_ms = 0;   // anchor learning: mean + block survive (NVS)
             fuel_fin_prev = NAN; refuel_peak = 0; refuel_seen_ms = 0; fuel_lowcnt = 0; prev_sp = NAN;
             stop_s = 1000.0f;               // boot value: parked-idle must NOT count as moving time
             odo_frac = 0.0f; odo_prev = 0;  // sub-km fraction restarts on the device too
@@ -101,6 +102,11 @@ int main() {
 
         compute_derived((uint32_t)now);
         samples++;
+        static bool was_known = false;
+        if (tank_known && !was_known)
+            printf("{\"event\":\"anchor\",\"ts\":%.0f,\"anchor\":%.2f,\"burned\":%.2f,\"fuelIn\":%.1f}\n",
+                   ts, fuel_anchor, fuel_since_refuel, V[FUELIN]);
+        was_known = tank_known;
 
         if (rhist_n != prev_rhn || slot[1].epoch != prev_tank_ep) {
             uint8_t last = (uint8_t)((rhist_head + HISTN - 1) % HISTN);

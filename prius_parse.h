@@ -121,7 +121,7 @@ inline void out_write(const char *p, int len) {
 // is older than the bundled one. "O<size>\n" over serial starts a serial OTA: the
 // running firmware writes the streamed image to the inactive OTA partition via the
 // IDF esp_ota API (preserves NVS), then reboots. The OTA loop runs in the YAML.
-inline constexpr int FW_VERSION = 357;   // 3.57: pitch / roll computed here (was the app), "Z" level zero
+inline constexpr int FW_VERSION = 358;   // 3.58: tank anchor learned only while calm + level; refuel seen with the ignition on
 // 3.54: gLat/gFwd in m/s2 + yaw rate (deg/s) from the 0x024 kinematics frame
 inline bool ota_request = false;         // set by "O" command, consumed by YAML
 inline uint32_t ota_size = 0;            // image size to receive
@@ -284,6 +284,13 @@ inline constexpr float REFUEL_DELTA = 25.0f;   // fuelIn % up-jump for a refuel.
                                                // a real fill is a big jump (near-empty->full ~+90).
 inline float    refuel_peak = 0;               // highest fuelIn during the current fill (plateau detect)
 inline constexpr uint32_t REFUEL_STABLE_MS = 8000;  // level must stop rising this long = fill finished
+inline constexpr uint32_t REFUEL_STABLE_STAND_MS = 30000;  // ... while standing: a pump pause is not the end
+// With the ignition on the gauge rises as slowly as the pump fills. A baseline that follows upwards would
+// rise along with it and the jump would never add up, so it may not follow up while the car stands, nor
+// for this long after a stop / boot (the damped gauge may still be catching up on the road).
+inline constexpr uint32_t REFUEL_FREEZE_MS = 600000;
+inline uint32_t fuel_stand_ms = 0;                  // last time the car stood (0 = never since boot)
+inline constexpr float REFUEL_SETTLE_S = 600.0f;    // no anchor learning right after a fill (gauge catching up)
 inline constexpr uint32_t FUEL_WARMUP_MS = 15000;   // minimum: ignore fuelIn for 15 s after boot
 inline constexpr uint32_t FUEL_SETTLE_MS = 5000;    // and until 5 s after the last wild fuelIn jump
 inline float    fuel_fin_prev = NAN;                // previous raw fuelIn (flap detector)
@@ -301,11 +308,28 @@ inline constexpr float FUEL_BOTTOM = TANK_FULL - FUEL_HEAD - FUEL_MEAS;  // slop
 inline constexpr uint32_t GAUGE_CAL_VER = 2;   // bump when HEAD/MEAS/BOTTOM change: a persisted fuel_anchor
                                                // computed with OLD constants must NOT be restored (it would
                                                // bias fuelL by ~1-2 L until the next refuel re-anchors)
-inline constexpr uint32_t FUEL_LEAVE_MS = 180000;  // fin must stay <99.8% this long (no return to 100%) before
-                                                   // it counts as "left 100%" -> calibrate. Filters terrain dips.
-inline uint32_t fuel_below_ms = 0;             // when fin first went <99.8% in the current streak (0 = at 100%)
-inline bool  tank_known = false;        // calibrated this tank's anchor (left 100% / immediate)?
-inline bool  fuel_saw_100 = false;      // did we see a 100% gauge reading since the last refuel?
+// The anchor is learned only while the car is CALM and near LEVEL. The fuel surface follows the APPARENT
+// vertical (gravity + the car's own acceleration), which is exactly what the raw accelerometers read, so
+// one signal covers slopes, bends, braking and camber alike.
+inline constexpr float FUEL_TILT_DEG  = 1.5f;    // max apparent tilt, averaged over FUEL_TILT_TAU
+inline constexpr float FUEL_TILT_TAU  = 60.0f;   // s (the gauge itself is damped about this much)
+inline constexpr float FUEL_SHAKE     = 1.5f;    // m/s2: a single harder push ends the calm stretch
+inline constexpr float FUEL_REST_S    = 30.0f;   // calm for this long before the reading counts
+inline constexpr float FUEL_CAL_S     = 600.0f;  // calm seconds averaged into the final anchor
+inline constexpr float FUEL_CAL_MIN_S = 60.0f;   // ... and this many are enough for a provisional one
+inline constexpr float FUEL_CAL_MAX   = 97.0f;   // above this the gauge is still on its 100% plateau
+// Long bends make the gauge jump up towards 100% within seconds; it then creeps back over many minutes.
+// The car is calm again long before the gauge is, so a jump blocks the learning for this long.
+inline constexpr float FUEL_SNAP      = 3.0f;    // % above its own ~5 s average = such a jump
+inline constexpr float FUEL_SNAP_S    = 1800.0f;
+inline constexpr float FUEL_PARTIAL_L = 4.0f;    // gauge this far below "full minus burned" = partial fill
+inline float fuel_tp = NAN, fuel_tr = NAN;       // averaged apparent pitch / roll (deg)
+inline float fuel_rest_s = 0;                    // length of the current calm stretch
+inline float fuel_fin_avg = NAN;                 // ~5 s average of fuelIn (jump detector)
+inline float fuel_hold_s = 0;                    // PERSISTED: seconds left of the block after a jump
+inline float fuel_cal_s = 0, fuel_cal_l = 0;     // PERSISTED: calm seconds so far, mean anchor over them
+inline uint32_t fuel_cal_ms = 0;
+inline bool  tank_known = false;        // final anchor of this tank learned?
 inline float fuel_anchor = 47.0f;       // learned fill size: remaining = fuel_anchor - fuel_since_refuel
 inline float fuel_since_refuel = 0;     // liters burned since the last refuel (drives the virtual gauge)
 // distance-to-empty: distance-weighted EMA of consumption (l/100km). NaN until seeded; persisted
@@ -1000,6 +1024,42 @@ inline void copy_slot(int dst, char src) {
   persist_request = true;
 }
 
+inline float fuel_gauge_l(float fin) { return FUEL_BOTTOM + fin * 0.01f * FUEL_MEAS; }
+inline void fuel_cal_reset() {          // new / merged tank: forget the anchor and the half-done learning
+  tank_known = false; fuel_anchor = TANK_FULL;
+  fuel_cal_s = fuel_cal_l = fuel_hold_s = 0; fuel_rest_s = 0; fuel_fin_avg = NAN;
+}
+// Learn the tank's anchor (what was in it after the fill) from calm, level gauge readings only.
+// Runs on every derive step; fin = gated fuelIn, NAN while the gauge can't be trusted.
+inline void fuel_calibrate(float fin, uint32_t now_ms) {
+  float dt = (float)(now_ms - fuel_cal_ms) * 0.001f;
+  bool cont = fuel_cal_ms != 0 && dt > 0.0f && dt < 3.0f;
+  fuel_cal_ms = now_ms;
+  float f = V[GFWD], l = V[GLAT];
+  if (!cont || std::isnan(f) || std::isnan(l)) { fuel_tp = fuel_tr = NAN; fuel_rest_s = 0; return; }
+  constexpr float DEG = 57.29578f / 9.81f;               // small angles: m/s2 -> apparent degrees
+  float p = f * DEG - tilt_zero_p, r = -l * DEG - tilt_zero_r;
+  if (std::isnan(fuel_tp)) { fuel_tp = p; fuel_tr = r; }
+  else { float k = dt / FUEL_TILT_TAU; fuel_tp += (p - fuel_tp) * k; fuel_tr += (r - fuel_tr) * k; }
+  if (fabsf(f) > FUEL_SHAKE || fabsf(l) > FUEL_SHAKE) fuel_rest_s = 0; else fuel_rest_s += dt;
+  if (std::isnan(fin)) { fuel_fin_avg = NAN; return; }   // gauge flapping: start over, no jump across it
+  if (fin < 2.0f) return;                                // ~0 % = the shutdown glitch, not a level
+  if (std::isnan(fuel_fin_avg)) fuel_fin_avg = fin;
+  if (fin - fuel_fin_avg >= FUEL_SNAP) {
+    fuel_hold_s = FUEL_SNAP_S;
+    if (V[SPD] >= 5.0f && fuel_ref >= 0) fuel_ref = fminf(100.0f, fuel_ref + fin - fuel_fin_avg);  // a jump on
+    fuel_fin_avg = fin;                                  // the road is a bend, not fuel: take the baseline along
+  }
+  else { fuel_fin_avg += (fin - fuel_fin_avg) * dt / 5.0f; fuel_hold_s = fmaxf(0.0f, fuel_hold_s - dt); }
+  if (tank_known || fuel_hold_s > 0) return;
+  if (fin >= 99.8f) { fuel_cal_s = fuel_cal_l = 0; return; }   // back on the plateau: it was only a dip
+  if (fin >= FUEL_CAL_MAX || fuel_rest_s < FUEL_REST_S
+      || fabsf(fuel_tp) > FUEL_TILT_DEG || fabsf(fuel_tr) > FUEL_TILT_DEG) return;
+  fuel_cal_s += dt;
+  fuel_cal_l += (fuel_gauge_l(fin) + fuel_since_refuel - fuel_cal_l) * dt / fuel_cal_s;
+  if (fuel_cal_s >= FUEL_CAL_S) { fuel_anchor = fuel_cal_l; tank_known = true; persist_request = true; }
+}
+
 // Merge the most recent refuel-history entry back INTO the current tank (slot[1]) and drop it.
 // Use: undo a false refuel that split one tank in two. ts + odo take the EARLIER (min of the
 // non-zero) value; everything else is summed. The tank then starts at the merged (earlier)
@@ -1017,7 +1077,7 @@ inline void merge_last_refuel() {
   r = {}; rhist_head = last; rhist_n--;                          // pop the merged entry
   last_refuel_epoch = t.epoch;                                   // tank now starts at the merged refuel
   fuel_since_refuel = t.fuel;                                    // consumption since the (earlier) refuel
-  tank_known = false; fuel_saw_100 = false; fuel_anchor = TANK_FULL;  // re-anchor from the current gauge
+  fuel_cal_reset();                                              // re-anchor from the gauge
   persist_request = true;
 }
 
@@ -1036,8 +1096,8 @@ inline void commit_refuel(uint32_t now_ms, float new_ref) {
   refuel_dirty = true; persist_request = true;               // flush NVS on refuel
   if (!std::isnan(new_ref)) fuel_ref = new_ref;
   refuel_peak = 0; refuel_seen_ms = 0; fuel_lowcnt = 0;
-  tank_known = false; fuel_since_refuel = 0;                 // new tank: assume full, recalibrate
-  fuel_saw_100 = false; fuel_anchor = TANK_FULL; fuel_below_ms = 0;
+  fuel_since_refuel = 0; fuel_cal_reset();                   // new tank: assume full, recalibrate
+  fuel_hold_s = REFUEL_SETTLE_S;
 }
 
 // Self-learning pack capacity via coulomb counting between SoC points (persisted).
@@ -1419,19 +1479,21 @@ inline void compute_derived(uint32_t now_ms) {
   // baseline is READ from NVS, the boot warm-up passed, AND the gauge has settled (no recent flap).
   if (!persist_loaded || now_ms - derive_boot_ms < FUEL_WARMUP_MS
       || (fuel_flap_ms && now_ms - fuel_flap_ms < FUEL_SETTLE_MS)) fin = NAN;
+  bool standing = std::isnan(V[SPD]) || V[SPD] < 1.0f;
+  if (standing || fuel_stand_ms == 0) fuel_stand_ms = now_ms ? now_ms : 1;
   if (!std::isnan(fin)) {
     if (fuel_ref < 0) fuel_ref = fin;
-    // A refuel = fuelIn jumped >= DELTA above the baseline and the new level PLATEAUS for ~8 s. NO
-    // "parked" requirement: a fill happens with the engine off, and the head unit (USB-powered by
-    // the ESP) often reconnects only after the car is already driving away from the pump -- so the
-    // jump is first SEEN while moving. The 8 s plateau is what rejects glitches/slosh (those don't
-    // hold a new high), so it works moving too: a full tank reads ~100 stably regardless of motion.
+    // A refuel = fuelIn rose >= DELTA above the baseline and the new level PLATEAUS. Two ways to see it:
+    // (a) ignition off during the fill: the jump shows up at once when the car wakes up, possibly with
+    // the car already on the move (the head unit powers the ESP and may connect late) -> no "parked"
+    // condition; (b) ignition on: a slow ramp -> the baseline is held while standing (REFUEL_FREEZE_MS).
+    // The plateau rejects glitches and slosh, which don't hold a new high.
     if (persist_loaded && fin - fuel_ref >= REFUEL_DELTA) {
       // A slow 40-90 s fill rises through MANY DELTA steps; an ESP-off fill is already plateaued at
       // boot. Either way: track the peak, record ONE event once the level stops rising for STABLE_MS.
       if (fin > refuel_peak + 0.3f) {                  // still rising
         refuel_peak = fin; refuel_seen_ms = now_ms;
-      } else if (refuel_seen_ms && now_ms - refuel_seen_ms >= REFUEL_STABLE_MS) {
+      } else if (refuel_seen_ms && now_ms - refuel_seen_ms >= (standing ? REFUEL_STABLE_STAND_MS : REFUEL_STABLE_MS)) {
         commit_refuel(now_ms, refuel_peak);            // plateaued -> archive tank, start fresh
       }
     } else {
@@ -1446,27 +1508,25 @@ inline void compute_derived(uint32_t now_ms) {
         if (fin >= 2.0f && ++fuel_lowcnt >= 6) { fuel_ref = fin; fuel_lowcnt = 0; }  // sustained real low -> snap down
       } else {
         fuel_lowcnt = 0;
-        if (fin >= 2.0f) fuel_ref += 0.05f * (fin - fuel_ref);   // gentle follow (ignore the ~0 glitch)
+        bool frozen = now_ms - fuel_stand_ms < REFUEL_FREEZE_MS;
+        if (fin >= 2.0f && (fin < fuel_ref || !frozen))
+          fuel_ref += 0.05f * (fin - fuel_ref);        // gentle follow (ignore the ~0 glitch)
       }
     }
-    // VIRTUAL fuel gauge: consumption-driven, with a ONE-TIME anchor per tank. While the gauge still
-    // reads 100% we assume a full tank (47 L) and count down by consumption. We calibrate the anchor
-    // ONCE, at the first STABLE sub-100% level -- the gauge wobbles/dips near 100% (terrain/slosh)
-    // before truly leaving it, so we only accept "left 100%" after fin has stayed <99.8 for
-    // FUEL_LEAVE_MS WITHOUT returning to 100% (a dip that recovers resets the streak). At that point
-    // anchor = measured level (gauge mapping, precise here) + consumed-since-refuel -> recovers the
-    // ACTUAL fill (47 if full, 45.5 if first-click, any partial). anchor + tank_known are PERSISTED,
-    // so after key-off it continues (remaining = anchor - C); it never re-anchors to the bouncy gauge.
-    if (fin >= 99.8f) { fuel_saw_100 = true; fuel_below_ms = 0; }   // at/back to 100% -> reset the streak
-    else if (fuel_below_ms == 0) fuel_below_ms = now_ms;            // streak below 100% starts
-    if (!tank_known && fin < 99.8f && fuel_below_ms && now_ms - fuel_below_ms >= FUEL_LEAVE_MS) {
-      fuel_anchor = (FUEL_BOTTOM + fin * 0.01f * FUEL_MEAS) + fuel_since_refuel;
-      tank_known = true; persist_request = true;                   // flush the anchor to NVS
-    }
-    V[FUELL] = fmaxf(0.0f, (tank_known ? fuel_anchor : TANK_FULL) - fuel_since_refuel);
+    // VIRTUAL fuel gauge: remaining = anchor - burned since the refuel. The anchor (the actual fill) is
+    // learned ONCE per tank by fuel_calibrate(), from calm and level readings; it is persisted, so it
+    // survives key-off and is never re-learned from a disturbed gauge. Until then: the mean of the calm
+    // readings so far, else "full", unless the gauge is far below that (= a partial fill).
+    fuel_calibrate(fin, now_ms);
+    float full_l = TANK_FULL - fuel_since_refuel, left;
+    if (tank_known) left = fuel_anchor - fuel_since_refuel;
+    else if (fuel_cal_s >= FUEL_CAL_MIN_S) left = fuel_cal_l - fuel_since_refuel;
+    else if (fin < 2.0f) left = V[FUELL];                          // shutdown glitch: keep the last value
+    else left = (full_l - fuel_gauge_l(fin) > FUEL_PARTIAL_L) ? fuel_gauge_l(fin) : full_l;
+    V[FUELL] = std::isnan(left) ? NAN : fmaxf(0.0f, left);
     // measured-gauge liters (for the calc-vs-measured drift indicator); only in the measured range
-    V[FUELGM] = (tank_known && fin < 99.8f) ? (FUEL_BOTTOM + fin * 0.01f * FUEL_MEAS) : NAN;
-  }
+    V[FUELGM] = (tank_known && fin < 99.8f) ? fuel_gauge_l(fin) : NAN;
+  } else fuel_calibrate(NAN, now_ms);
   // distance-to-empty (km) = remaining fuel / recent consumption. Uses V[FUELL] (kept across the
   // warm-up gate); range may rise if consumption drops (no rate-limit, per spec). Clamp for sanity.
   V[RANGE] = (!std::isnan(cons_ema) && cons_ema > 0.3f && !std::isnan(V[FUELL]))
