@@ -79,6 +79,8 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
     var fuelCorr by remember { mutableStateOf("") }
     var logEnabled by remember { mutableStateOf(prefs.logEnabled) }
     var autoDark by remember { mutableStateOf(prefs.autoDarkCar) }
+    var musicResume by remember { mutableStateOf(prefs.musicResume) }
+    var musicHours by remember { mutableStateOf(prefs.musicResumeHours.toString()) }
     var dumpUnknown by remember { mutableStateOf(false) }
 
     val ctx = LocalContext.current
@@ -185,6 +187,15 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
                 Text("adb shell pm grant hu.codingo.priuscan android.permission.WRITE_SECURE_SETTINGS",
                     fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.dim)
             }
+        }
+
+        // ---- Music: play again after a wake-up ----
+        SettingsCard(stringResource(R.string.music_title)) {
+            Text(stringResource(R.string.music_resume_desc), fontSize = 14.sp, color = c.dim)
+            SwitchRow(stringResource(R.string.music_resume), musicResume) { musicResume = it; prefs.musicResume = it }
+            OutlinedTextField(musicHours, { musicHours = it.filter(Char::isDigit) },
+                label = { Text(stringResource(R.string.music_resume_hours)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
 
         // ---- Status strip ----
@@ -439,6 +450,7 @@ fun SettingsScreen(prefs: Prefs, onClose: () -> Unit) {
                     prefs.topicPrefix = prefix.ifBlank { "priuscan" }
                     prefs.pushIntervalSec = interval.toIntOrNull() ?: 30
                     prefs.wgTunnel = wgTunnel
+                    prefs.musicResumeHours = musicHours.toIntOrNull() ?: 12
                     prefs.statusItems = statusSel
                     prefs.statusFontSize = fontSize.toFloatOrNull() ?: 14f
                     prefs.batteryRefAh = refAh.toFloatOrNull() ?: 6.5f

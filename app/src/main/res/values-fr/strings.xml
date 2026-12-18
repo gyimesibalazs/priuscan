@@ -323,4 +323,8 @@
     <string name="app_checking">Recherche de mises à jour…</string>
     <string name="app_update_btn">Mettre à jour vers v%1$s</string>
     <string name="app_uptodate">L\'app est à jour</string>
+    <string name="music_title">Musique</string>
+    <string name="music_resume">Reprendre la musique après le démarrage</string>
+    <string name="music_resume_desc">Si Music Assistant jouait sur cet appareil à l\'arrêt de la voiture, la lecture reprend dès le retour du Wi-Fi. La musique que vous avez arrêtée vous-même reste arrêtée.</string>
+    <string name="music_resume_hours">Seulement dans ce nombre d\'heures après la dernière lecture (0 = sans limite)</string>
 </resources>

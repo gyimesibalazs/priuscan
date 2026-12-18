@@ -323,4 +323,8 @@
     <string name="app_checking">Frissítés keresése…</string>
     <string name="app_update_btn">Frissítés: v%1$s</string>
     <string name="app_uptodate">Az app naprakész</string>
+    <string name="music_title">Zene</string>
+    <string name="music_resume">Zene folytatása indulás után</string>
+    <string name="music_resume_desc">Ha leállításkor a Music Assistant ezen a készüléken szólt, a lejátszás újraindul, amint visszajön a Wi-Fi. Amit te állítottál meg, az megállítva marad.</string>
+    <string name="music_resume_hours">Csak ennyi órán belül az utolsó lejátszás után (0 = nincs korlát)</string>
 </resources>

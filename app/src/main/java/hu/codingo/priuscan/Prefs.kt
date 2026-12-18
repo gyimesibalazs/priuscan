@@ -85,6 +85,16 @@ class Prefs(ctx: Context) {
         get() = state.getBoolean("dark_last", sp.getBoolean("dark_last", false))
         set(v) = state.edit().putBoolean("dark_last", v).apply()
 
+    /** Start the music again after a wake-up if it was playing when the car was left (MediaResume). */
+    var musicResume: Boolean
+        get() = sp.getBoolean("music_resume", false)
+        set(v) = sp.edit().putBoolean("music_resume", v).apply()
+
+    /** How long after the last playback a resume is still wanted, hours. 0 = no limit. */
+    var musicResumeHours: Int
+        get() = sp.getInt("music_resume_hours", 12)
+        set(v) = sp.edit().putInt("music_resume_hours", v.coerceIn(0, 720)).apply()
+
     /** Reference HV pack capacity (Ah) for the SoH/degradation calc. Default ~Prius
      *  6.5 Ah; set to the transplanted Prius-4 cell's rated capacity. */
 

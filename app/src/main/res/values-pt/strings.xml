@@ -324,4 +324,8 @@
     <string name="app_checking">A procurar atualizações…</string>
     <string name="app_update_btn">Atualizar para v%1$s</string>
     <string name="app_uptodate">A app está atualizada</string>
+    <string name="music_title">Música</string>
+    <string name="music_resume">Continuar a música após o arranque</string>
+    <string name="music_resume_desc">Se o Music Assistant estava a tocar neste dispositivo quando o carro foi deixado, a reprodução recomeça assim que o Wi-Fi voltar. A música que parou por si continua parada.</string>
+    <string name="music_resume_hours">Apenas dentro destas horas após a última reprodução (0 = sem limite)</string>
 </resources>

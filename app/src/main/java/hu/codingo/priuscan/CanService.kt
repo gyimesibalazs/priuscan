@@ -155,6 +155,7 @@ class CanService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private var wifiNudge: WifiNudge? = null
+    private var mediaResume: MediaResume? = null
     private lateinit var overlays: OverlayManager
     private lateinit var notifMgr: NotificationManager
     private lateinit var prefs: Prefs
@@ -171,6 +172,8 @@ class CanService : Service() {
                 key == "status_x" || key == "status_y" -> {
                     if (!prefs.statusPosSet) main.post { overlays.resetStatusView() }
                 }
+                key == "music_resume" -> main.post { mediaResume?.apply() }
+                key == "music_resume_hours" -> {}
                 else -> {
                     haPusher.restart()
                     main.post { refreshNotifications() }
@@ -342,6 +345,7 @@ class CanService : Service() {
         startTpmsLoop()
         startGps()
         wifiNudge = WifiNudge(this).also { it.start() }
+        mediaResume = MediaResume(this, prefs).also { it.apply() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -372,6 +376,7 @@ class CanService : Service() {
         try { Thread.sleep(600) } catch (_: Exception) {}   // give the IO loop one read+drain cycle (<=500 ms)
         running = false
         wifiNudge?.stop()
+        mediaResume?.stop()
         try { unregisterReceiver(shutdownReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(probeReceiver) } catch (_: Exception) {}
         if (BuildConfig.DEBUG) try { unregisterReceiver(replayReceiver) } catch (_: Exception) {}

@@ -30,6 +30,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
 
+    <!-- the music player whose media session MediaResume binds to -->
+    <queries>
+        <package android:name="io.music_assistant.client"/>
+    </queries>
+
     <application
         android:label="PriusCAN"
         android:icon="@android:drawable/ic_menu_compass"

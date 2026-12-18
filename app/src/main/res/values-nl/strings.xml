@@ -325,4 +325,8 @@
     <string name="app_checking">Zoeken naar updates…</string>
     <string name="app_update_btn">Bijwerken naar v%1$s</string>
     <string name="app_uptodate">App is up-to-date</string>
+    <string name="music_title">Muziek</string>
+    <string name="music_resume">Muziek hervatten na het starten</string>
+    <string name="music_resume_desc">Speelde Music Assistant op dit apparaat toen de auto werd verlaten, dan start het afspelen opnieuw zodra de wifi terug is. Muziek die je zelf hebt gestopt blijft gestopt.</string>
+    <string name="music_resume_hours">Alleen binnen dit aantal uren na het laatste afspelen (0 = geen limiet)</string>
 </resources>

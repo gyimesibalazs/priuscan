@@ -533,6 +533,32 @@ The scan limit is lifted with the global setting `wifi_scan_throttle_enabled=0` 
 next to the `logs` folder: how long it took and when the network first became visible, which tells a
 late hotspot from a slow join.
 
+### Music again after a wake-up (`MediaResume`, app)
+Optional (Settings → Music, off by default). The Music Assistant app (`io.music_assistant.client`)
+plays through its own local player, which exists on the server only while the app is connected; after
+a wake-up the queue is still there but nothing presses play. The app exports a media browser service
+(`AndroidAutoPlaybackService`, its Android Auto entry) that accepts any caller. Binding to it starts
+the app in the background, keeps its server connection up and hands out its media session; no
+notification-listener access is needed.
+
+* **Remembering.** "Playing" is believed only together with sound on this device
+  (`AudioManager.isMusicActive`), because the session can present another player of the server. While
+  that holds, a "was playing" mark, the time and the track are kept in the `priuscan_media` preferences.
+* **A stop by the user** clears the mark, and is recognised only when the session stays
+  paused/stopped for 30 s with the screen on, Wi-Fi up and no call. Screen-off or Wi-Fi loss before
+  that means the car stopped it, and the mark stays. Connection errors and buffering are not stops.
+* **Resuming.** Once per wake-up / Wi-Fi period, when Wi-Fi and the session are both there, the mark
+  is set and not older than the configured hours (0 = no limit): wait up to 2 min until the session is
+  idle, can play, nothing else sounds on the device and it shows the saved track (title; for a live
+  stream the album line), then send one play. A play sent before the app has connected would be
+  dropped silently, and one sent while another player is presented would start that player, hence the
+  wait for the saved track. If no sound follows within 20 s while the session says "playing", a pause
+  takes the play back.
+* Each decision leaves a line in logcat (`PCmedia`) and in `files/media.log`.
+
+Not verified against a server: that the local player's queue survives the reconnect, and the order of
+the session states around ignition-off.
+
 ### Deliberately NOT done (safety / not feasible)
 * SRS airbag DTCs — separate diag protocol, Techstream territory.
 * A/C set-point control — no write command exists in the CSV (read-only).

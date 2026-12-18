@@ -323,4 +323,8 @@
     <string name="app_checking">Suche nach Updates…</string>
     <string name="app_update_btn">Auf v%1$s aktualisieren</string>
     <string name="app_uptodate">App ist aktuell</string>
+    <string name="music_title">Musik</string>
+    <string name="music_resume">Musik nach dem Start fortsetzen</string>
+    <string name="music_resume_desc">Lief Music Assistant auf diesem Gerät, als das Auto abgestellt wurde, startet die Wiedergabe wieder, sobald das WLAN zurück ist. Selbst gestoppte Musik bleibt gestoppt.</string>
+    <string name="music_resume_hours">Nur innerhalb so vieler Stunden nach der letzten Wiedergabe (0 = keine Grenze)</string>
 </resources>

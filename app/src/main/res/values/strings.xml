@@ -325,4 +325,8 @@
     <string name="app_checking">Checking for updates…</string>
     <string name="app_update_btn">Update to v%1$s</string>
     <string name="app_uptodate">App is up to date</string>
+    <string name="music_title">Music</string>
+    <string name="music_resume">Continue the music after start-up</string>
+    <string name="music_resume_desc">If Music Assistant was playing on this device when the car was left, playback starts again once Wi-Fi is back. Music you stopped yourself stays stopped.</string>
+    <string name="music_resume_hours">Only within this many hours of the last playback (0 = no limit)</string>
 </resources>
